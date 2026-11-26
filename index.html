@@ -1760,39 +1760,116 @@ function toast(msg){
 async function generatePPT(){
   saveCur();
   const week=document.getElementById('weekLabel').value;
-  const prevLabel=localStorage.getItem('sc_prevWeekLabel')||'Last Week';
-  await buildPPT(week, members, prevWeekData, prevLabel);
+  const hist=getWeekHistory();
+  const entries=hist.filter(w=>w.label!==week);
+  entries.push({ label: week, data: members });
+  await buildPPT(week, members, entries);
 }
 
 async function generatePPTForWeek(idx){
   const hist = getWeekHistory();
   const w = hist[idx];
   if(!w) return;
-
-  const week = w.label;
-  
-  // Determine previous week data
-  let prevWeekDataMap = {};
-  let prevLabel = 'Last Week';
-  
-  if (idx > 0 && hist[idx - 1]) {
-    const prevW = hist[idx - 1];
-    prevLabel = prevW.label;
-    (prevW.data || []).forEach(m => {
-      prevWeekDataMap[m.name] = {
-        calls: m.calls || 0,
-        leads: m.leads || 0,
-        cbook: m.cbook || 0,
-        coun: m.coun || 0,
-        close: m.close || 0
-      };
-    });
-  }
-  
-  await buildPPT(week, w.data, prevWeekDataMap, prevLabel);
+  const entries = hist.slice(0, idx + 1);
+  await buildPPT(w.label, w.data || [], entries);
 }
 
-async function buildPPT(week, membersList, prevWeekDataMap, passedPrevLabel){
+function parseMonthYearFromLabel(label){
+  if(!label) return null;
+  const months=[
+    {names:['january','jan'],short:'Jan'},
+    {names:['february','feb'],short:'Feb'},
+    {names:['march','mar'],short:'Mar'},
+    {names:['april','apr'],short:'Apr'},
+    {names:['may'],short:'May'},
+    {names:['june','jun'],short:'Jun'},
+    {names:['july','jul'],short:'Jul'},
+    {names:['august','aug'],short:'Aug'},
+    {names:['september','sept','sep'],short:'Sep'},
+    {names:['october','oct'],short:'Oct'},
+    {names:['november','nov'],short:'Nov'},
+    {names:['december','dec'],short:'Dec'},
+  ];
+  const lower=String(label).toLowerCase();
+  let mIdx=-1;
+  for(let i=0;i<months.length;i++){
+    const pat=new RegExp('\\b('+months[i].names.join('|')+')\\b','i');
+    if(pat.test(lower)){ mIdx=i; break; }
+  }
+  if(mIdx===-1) return null;
+  const yMatch=lower.match(/\b(20\d{2})\b/);
+  const year=yMatch?parseInt(yMatch[1],10):new Date().getFullYear();
+  return { monthIdx:mIdx, year, serial:year*12+mIdx, short:months[mIdx].short, label:`${months[mIdx].short} ${year}` };
+}
+
+function formatMonthSerial(serial){
+  const shorts=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  const year=Math.floor(serial/12);
+  const mIdx=((serial%12)+12)%12;
+  return { serial, short:shorts[mIdx], label:`${shorts[mIdx]} ${year}` };
+}
+
+function computeLast3MonthsSummary(targetWeekLabel, membersList, historyEntries){
+  const parsedTarget=parseMonthYearFromLabel(targetWeekLabel);
+  let targetMonths=[];
+  const grouped=new Map();
+
+  (historyEntries||[]).forEach(entry=>{
+    const parsed=parseMonthYearFromLabel(entry.label);
+    if(!parsed) return;
+    if(!grouped.has(parsed.serial)) grouped.set(parsed.serial, []);
+    grouped.get(parsed.serial).push(entry);
+  });
+
+  if(parsedTarget){
+    targetMonths=[
+      formatMonthSerial(parsedTarget.serial-2),
+      formatMonthSerial(parsedTarget.serial-1),
+      formatMonthSerial(parsedTarget.serial),
+    ];
+  } else {
+    const serials=Array.from(grouped.keys()).sort((a,b)=>a-b).slice(-3);
+    targetMonths=serials.map(formatMonthSerial);
+    if(targetMonths.length===0){
+      const now=new Date();
+      const curS=now.getFullYear()*12+now.getMonth();
+      targetMonths=[formatMonthSerial(curS-2),formatMonthSerial(curS-1),formatMonthSerial(curS)];
+    }
+  }
+
+  const perMember=membersList.map(m=>{
+    const normName=(m.name||'').trim().toLowerCase();
+    const monthly=targetMonths.map(tm=>{
+      const entries=grouped.get(tm.serial)||[];
+      let calls=0, coun=0, close=0, leads=0, cbook=0;
+      entries.forEach(e=>{
+        const rec=(e.data||[]).find(r=>(r.name||'').trim().toLowerCase()===normName);
+        if(rec){
+          calls+=rec.calls||0;
+          coun+=rec.coun||0;
+          close+=rec.close||0;
+          leads+=rec.leads||0;
+          cbook+=rec.cbook||0;
+        }
+      });
+      return { calls, coun, close, leads, cbook };
+    });
+
+    const totals=monthly.reduce((acc,cur)=>({
+      calls:acc.calls+cur.calls,
+      coun:acc.coun+cur.coun,
+      close:acc.close+cur.close,
+      leads:acc.leads+cur.leads,
+      cbook:acc.cbook+cur.cbook,
+    }),{calls:0,coun:0,close:0,leads:0,cbook:0});
+
+    return { name:m.name, role:m.role, monthly, totals };
+  });
+
+  return { months:targetMonths, perMember };
+}
+
+async function buildPPT(week, membersList, historyEntries){
   document.getElementById('loaderText').textContent='Building your PPT…';
   document.getElementById('loader').classList.add('on');
   await new Promise(r=>setTimeout(r,80));
@@ -1938,96 +2015,106 @@ async function buildPPT(week, membersList, prevWeekDataMap, passedPrevLabel){
       s.addText(`StackCode  ·  ${week}  ·  Individual Report`,{x:0.4,y:5.35,w:9.2,h:0.2,fontSize:7,fontFace:'Calibri',color:'333333',align:'right'});
     }
 
-    /* ── LAST SLIDE: WEEK-ON-WEEK COMPARISON (same dark theme) ── */
+    /* ── LAST SLIDE: LAST 3 MONTHS PERSON-WISE COMPARISON ── */
     {
-      const s=pres.addSlide();
-      s.background={color:BK};
+      const summary = computeLast3MonthsSummary(week, membersList, historyEntries);
+      const months = summary.months;
+      const people = summary.perMember;
+      const TXT_MAIN = 'FFFFFF';
+      const TXT_MUTED = 'A1A1AA';
+      const TXT_SUB = 'D4D4D8';
+      const CARD_BG = '141414';
+      const CARD_BDR = '2A2A2A';
+      const HDR_BG = '1C1C1F';
+      const ROW_ALT = '18181B';
+      const TOT_BG = '202026';
 
-      // ── HEADER (matching cover style) ──
-      s.addShape(pres.shapes.RECTANGLE,{x:0,y:0,w:0.16,h:5.625,fill:{color:OR},line:{color:OR}});
-      s.addShape(pres.shapes.OVAL,{x:7.6,y:-1.0,w:3.2,h:3.2,fill:{color:OR,transparency:93},line:{color:OR,transparency:93}});
-      s.addText('PERFORMANCE ANALYTICS  ·  WEEK-ON-WEEK',{x:0.38,y:0.16,w:7.5,h:0.24,fontSize:7,fontFace:'Calibri',bold:true,color:OR,align:'left',charSpacing:3});
-      s.addText(week,{x:7.5,y:0.16,w:2.16,h:0.24,fontSize:8,fontFace:'Calibri',color:MG,align:'right'});
-      s.addText('Week-on-Week Comparison',{x:0.38,y:0.42,w:8.5,h:0.54,fontSize:26,fontFace:'Arial Black',bold:true,color:WH,align:'left'});
-      s.addShape(pres.shapes.RECTANGLE,{x:0.38,y:1.0,w:9.2,h:0.025,fill:{color:'1E1E1E'},line:{color:'1E1E1E'}});
+      const maxPerSlide = people.length <= 12 ? Math.max(people.length, 1) : 8;
+      const totalPages = Math.ceil(people.length / maxPerSlide) || 1;
 
-      // Read prev week label
-      const prevLabel = passedPrevLabel || 'Last Week';
+      for(let page = 0; page < totalPages; page++){
+        const chunk = people.slice(page * maxPerSlide, (page + 1) * maxPerSlide);
+        const s = pres.addSlide();
+        s.background = { color: BK };
 
-      // Totals
-      let prevTot={calls:0,coun:0,close:0};
-      let currTot={calls:0,coun:0,close:0};
-      membersList.forEach(m=>{
-        const p=prevWeekDataMap[m.name]||{calls:0,coun:0,close:0,cbook:0};
-        prevTot.calls+=p.calls||0;
-        prevTot.coun+=(m.role==='ISE'?p.cbook||0:p.coun||0);
-        prevTot.close+=p.close||0;
-        currTot.calls+=m.calls;
-        currTot.coun+=(m.role==='ISE'?m.cbook||0:m.coun||0);
-        currTot.close+=m.close;
-      });
+        // Header
+        s.addShape(pres.shapes.RECTANGLE,{x:0,y:0,w:0.16,h:5.625,fill:{color:OR},line:{color:OR}});
+        s.addShape(pres.shapes.OVAL,{x:7.6,y:-1.0,w:3.2,h:3.2,fill:{color:OR,transparency:95},line:{color:OR,transparency:95}});
+        const pageTag = totalPages > 1 ? `  (${page + 1}/${totalPages})` : '';
+        s.addText(`PERFORMANCE ANALYTICS  ·  3-MONTH COMPARISON${pageTag}`,{x:0.36,y:0.16,w:6.2,h:0.22,fontSize:7,fontFace:'Calibri',bold:true,color:TXT_MUTED,align:'left',charSpacing:3});
+        s.addText(months.map(m=>m.label).join('  ·  '),{x:6.3,y:0.16,w:3.42,h:0.22,fontSize:8,fontFace:'Calibri',bold:true,color:TXT_MUTED,align:'right'});
+        s.addText('Last 3 Months Comparison',{x:0.36,y:0.38,w:8.5,h:0.50,fontSize:24,fontFace:'Arial Black',bold:true,color:TXT_MAIN,align:'left'});
+        s.addShape(pres.shapes.RECTANGLE,{x:0.36,y:0.94,w:9.36,h:0.02,fill:{color:'242428'},line:{color:'242428'}});
 
-      // ── 3 SUMMARY STAT BOXES (same style as cover) ──
-      const cmpMets=[
-        {lbl:'COLD CALLS',sub:'Last → Current',prev:prevTot.calls,curr:currTot.calls,col:OR},
-        {lbl:'COUNSELLING',sub:'Last → Current',prev:prevTot.coun,curr:currTot.coun,col:BL},
-        {lbl:'CLOSERS DONE',sub:'Last → Current',prev:prevTot.close,curr:currTot.close,col:GR},
-      ];
-      const bx=[0.4,3.5,6.6];
-      cmpMets.forEach((mt,mi)=>{
-        const diff=mt.curr-mt.prev;
-        const arrow=diff>0?'▲ +':diff<0?'▼ ':' ';
-        const arrowCol=diff>0?GR:diff<0?'DC2626':MG;
-        const bw=2.85;
-        s.addShape(pres.shapes.RECTANGLE,{x:bx[mi],y:1.08,w:bw,h:1.48,fill:{color:'141414'},line:{color:'222222'}});
-        s.addShape(pres.shapes.RECTANGLE,{x:bx[mi],y:1.08,w:bw,h:0.06,fill:{color:mt.col},line:{color:mt.col}});
-        s.addText(mt.lbl,{x:bx[mi],y:1.16,w:bw,h:0.24,fontSize:8,fontFace:'Calibri',bold:true,color:MG,align:'center',charSpacing:2});
-        s.addText(String(mt.prev),{x:bx[mi]+0.1,y:1.4,w:0.9,h:0.52,fontSize:26,fontFace:'Arial Black',bold:true,color:'555555',align:'center',valign:'middle'});
-        s.addText('→',{x:bx[mi]+0.95,y:1.48,w:0.4,h:0.36,fontSize:14,fontFace:'Calibri',color:MG,align:'center'});
-        s.addText(String(mt.curr),{x:bx[mi]+1.3,y:1.4,w:1.1,h:0.52,fontSize:26,fontFace:'Arial Black',bold:true,color:mt.col,align:'center',valign:'middle'});
-        s.addShape(pres.shapes.RECTANGLE,{x:bx[mi]+0.4,y:1.94,w:bw-0.8,h:0.28,fill:{color:diff>0?'0D2D1A':diff<0?'2D0D0D':'1A1A1A'},line:{color:diff>0?'16A34A':diff<0?'DC2626':'333333'}});
-        s.addText(`${arrow}${Math.abs(diff)}`,{x:bx[mi]+0.4,y:1.94,w:bw-0.8,h:0.28,fontSize:11,fontFace:'Calibri',bold:true,color:arrowCol,align:'center',valign:'middle'});
-      });
+        // Grid geometry: 1 box per person
+        const n = chunk.length;
+        const cols = n <= 3 ? n : n === 4 ? 2 : n <= 6 ? 3 : n <= 8 ? 4 : n === 9 ? 3 : 4;
+        const rows = Math.ceil(n / cols);
+        const areaX = 0.36, areaY = 1.06, areaW = 9.36, areaH = 4.18;
+        const gapX = 0.16, gapY = 0.16;
+        const cardW = (areaW - (cols - 1) * gapX) / cols;
+        const cardH = rows === 1 ? Math.min(2.6, areaH) : (areaH - (rows - 1) * gapY) / rows;
+        const compact = rows >= 3;
 
-      // Week labels
-      s.addText(`${prevLabel}  →  ${week}`,{x:0.4,y:2.62,w:9.2,h:0.24,fontSize:9,fontFace:'Calibri',color:'444444',align:'center',italic:true});
+        chunk.forEach((p, idx) => {
+          const r = Math.floor(idx / cols);
+          const c = idx % cols;
+          const cx = areaX + c * (cardW + gapX);
+          const cy = areaY + r * (cardH + gapY);
 
-      // ── PER-MEMBER TABLE (dark themed) ──
-      s.addText('MEMBER-WISE BREAKDOWN',{x:0.4,y:2.92,w:9.2,h:0.26,fontSize:8,fontFace:'Calibri',bold:true,color:OR,align:'left',charSpacing:3});
-      const HDR='1A1A1A';
-      const tRows=[[
-        {text:'Member',options:{bold:true,color:OR,fill:{color:HDR},fontSize:10}},
-        {text:'Role',options:{bold:true,color:OR,fill:{color:HDR},fontSize:10}},
-        {text:`${prevLabel} Calls`,options:{bold:true,color:MG,fill:{color:HDR},fontSize:9}},
-        {text:`${week} Calls`,options:{bold:true,color:OR,fill:{color:HDR},fontSize:9}},
-        {text:`${prevLabel} Couns/Leads`,options:{bold:true,color:MG,fill:{color:HDR},fontSize:9}},
-        {text:`${week} Couns/Leads`,options:{bold:true,color:BL,fill:{color:HDR},fontSize:9}},
-        {text:`${prevLabel} Closers`,options:{bold:true,color:MG,fill:{color:HDR},fontSize:9}},
-        {text:`${week} Closers`,options:{bold:true,color:GR,fill:{color:HDR},fontSize:9}},
-        {text:'Δ',options:{bold:true,color:WH,fill:{color:HDR},fontSize:9}},
-      ]];
-      membersList.forEach((m,i)=>{
-        const p=prevWeekDataMap[m.name]||{calls:0,coun:0,close:0,cbook:0,leads:0};
-        const prevCoun=m.role==='ISE'?(p.cbook||0):(p.coun||0);
-        const currCoun=m.role==='ISE'?(m.cbook||0):m.coun;
-        const prevClose=m.role==='ISE'?0:(p.close||0);
-        const currClose=m.role==='ISE'?0:m.close;
-        const diff=currClose-prevClose;
-        const rb=i%2===0?'181818':'141414';
-        tRows.push([
-          {text:m.name,options:{bold:true,color:WH,fill:{color:rb},fontSize:10}},
-          {text:m.role==='ISE'?'ISE':'Sales',options:{color:m.role==='ISE'?PU:OR,fill:{color:rb},bold:true,fontSize:9}},
-          {text:String(p.calls||0),options:{color:'555555',fill:{color:rb},fontSize:9}},
-          {text:String(m.calls),options:{color:OR,bold:true,fill:{color:rb},fontSize:9}},
-          {text:String(prevCoun),options:{color:'555555',fill:{color:rb},fontSize:9}},
-          {text:String(currCoun),options:{color:BL,bold:true,fill:{color:rb},fontSize:9}},
-          {text:m.role==='ISE'?'—':String(prevClose),options:{color:'555555',fill:{color:rb},fontSize:9}},
-          {text:m.role==='ISE'?'—':String(currClose),options:{color:GR,bold:true,fill:{color:rb},fontSize:9}},
-          {text:m.role==='ISE'?'—':(diff>0?'+':'')+diff,options:{color:diff>0?GR:diff<0?'DC2626':MG,bold:true,fill:{color:rb},fontSize:9}},
-        ]);
-      });
-      s.addTable(tRows,{x:0.4,y:3.22,w:9.2,colW:[1.6,0.7,1.0,1.0,1.1,1.1,1.0,1.0,0.7],fontSize:9,fontFace:'Calibri',border:{pt:0.5,color:'2A2A2A'},align:'center'});
-      s.addText('StackCode Training Institute  ·  Ahmedabad & Rajkot',{x:0.4,y:5.35,w:9.2,h:0.2,fontSize:7,fontFace:'Calibri',color:'333333',align:'center'});
+          // Card frame
+          s.addShape(pres.shapes.RECTANGLE,{x:cx,y:cy,w:cardW,h:cardH,fill:{color:CARD_BG},line:{color:CARD_BDR,pt:0.75}});
+          s.addShape(pres.shapes.RECTANGLE,{x:cx,y:cy,w:cardW,h:0.035,fill:{color:'3F3F46'},line:{color:'3F3F46'}});
+
+          // Person header inside box
+          const hdrH = compact ? 0.26 : 0.32;
+          const nameFs = compact ? 9.5 : 11;
+          const roleFs = compact ? 7 : 7.5;
+          const roleTag = p.role === 'ISE' ? 'ISE' : 'SALES';
+          s.addText(p.name,{x:cx+0.09,y:cy+0.06,w:cardW-0.66,h:hdrH,fontSize:nameFs,fontFace:'Calibri',bold:true,color:TXT_MAIN,align:'left',valign:'middle'});
+          s.addText(roleTag,{x:cx+cardW-0.60,y:cy+0.06,w:0.51,h:hdrH,fontSize:roleFs,fontFace:'Calibri',bold:true,color:TXT_MUTED,align:'right',valign:'middle',charSpacing:1});
+          const sepY = cy + (compact ? 0.33 : 0.41);
+          s.addShape(pres.shapes.RECTANGLE,{x:cx+0.09,y:sepY,w:cardW-0.18,h:0.01,fill:{color:'242428'},line:{color:'242428'}});
+
+          // Metrics table inside box (uniform professional colors)
+          const isISE = p.role === 'ISE';
+          const metricDefs = isISE
+            ? [{lbl:'Calls',key:'calls'},{lbl:'Leads',key:'leads'},{lbl:'Booked',key:'cbook'}]
+            : [{lbl:'Calls',key:'calls'},{lbl:'Couns.',key:'coun'},{lbl:'Closers',key:'close'}];
+
+          const tblX = cx + 0.08;
+          const tblY = sepY + (compact ? 0.04 : 0.07);
+          const tblW = cardW - 0.16;
+          const colW = [tblW * 0.30, tblW * 0.17, tblW * 0.17, tblW * 0.17, tblW * 0.19];
+          const rowH = compact ? [0.21, 0.23, 0.23, 0.23] : [0.28, 0.37, 0.37, 0.37];
+          const hdFs = compact ? 7 : 7.5;
+          const valFs = compact ? 7.5 : (cols <= 3 ? 9 : 8.5);
+          const pad = [2, 2, 2, 2];
+
+          const tRows = [[
+            {text:'Metric',options:{bold:true,color:TXT_MUTED,fill:{color:HDR_BG},fontSize:hdFs,align:'left',valign:'middle',margin:pad}},
+            {text:months[0].short,options:{bold:true,color:TXT_MUTED,fill:{color:HDR_BG},fontSize:hdFs,align:'center',valign:'middle',margin:pad}},
+            {text:months[1].short,options:{bold:true,color:TXT_MUTED,fill:{color:HDR_BG},fontSize:hdFs,align:'center',valign:'middle',margin:pad}},
+            {text:months[2].short,options:{bold:true,color:TXT_MUTED,fill:{color:HDR_BG},fontSize:hdFs,align:'center',valign:'middle',margin:pad}},
+            {text:'Total',options:{bold:true,color:TXT_MAIN,fill:{color:TOT_BG},fontSize:hdFs,align:'center',valign:'middle',margin:pad}},
+          ]];
+
+          metricDefs.forEach((md, mi) => {
+            const bg = mi % 2 === 0 ? CARD_BG : ROW_ALT;
+            tRows.push([
+              {text:md.lbl,options:{color:TXT_SUB,fill:{color:bg},fontSize:hdFs,align:'left',valign:'middle',margin:pad}},
+              {text:String(p.monthly[0][md.key]),options:{color:TXT_MAIN,fill:{color:bg},fontSize:valFs,align:'center',valign:'middle',margin:pad}},
+              {text:String(p.monthly[1][md.key]),options:{color:TXT_MAIN,fill:{color:bg},fontSize:valFs,align:'center',valign:'middle',margin:pad}},
+              {text:String(p.monthly[2][md.key]),options:{color:TXT_MAIN,fill:{color:bg},fontSize:valFs,align:'center',valign:'middle',margin:pad}},
+              {text:String(p.totals[md.key]),options:{bold:true,color:TXT_MAIN,fill:{color:TOT_BG},fontSize:valFs,align:'center',valign:'middle',margin:pad}},
+            ]);
+          });
+
+          s.addTable(tRows,{x:tblX,y:tblY,w:tblW,colW:colW,rowH:rowH,fontFace:'Calibri',border:{pt:0.5,color:'242428'}});
+        });
+
+        s.addText('StackCode Training Institute  ·  Ahmedabad & Rajkot',{x:0.36,y:5.36,w:9.36,h:0.2,fontSize:7,fontFace:'Calibri',color:'52525B',align:'center'});
+      }
     }
     await pres.writeFile({fileName:`StackCode_${week.replace(/[^a-z0-9]/gi,'_')}.pptx`});
     toast('PPT downloaded successfully!');
