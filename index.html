@@ -501,11 +501,11 @@ body{font-family:'DM Sans',sans-serif;background:var(--bk);color:var(--wh);displ
 
     <!-- ISE notice (shown only for ISE role) -->
     <div class="ise-notice" id="iseNotice" style="display:none;">
-      💼 <strong>ISE Role:</strong> Inside Sales Executive — Tracks Cold Calls, Positive Leads & Counselling Booked
+      💼 <strong>ISE Role:</strong> Inside Sales Executive — Tracks Cold Calls, Positive Leads, Counselling Booked &amp; Closers Done
     </div>
 
-    <!-- ISE METRICS (3 metrics — No Closers for ISE) -->
-    <div class="m-grid m3" id="iseMetrics" style="display:none;">
+    <!-- ISE METRICS (4 metrics — Includes Closers Done) -->
+    <div class="m-grid m4" id="iseMetrics" style="display:none;">
       <div class="mc calls">
         <div class="mc-lbl"><div class="mc-dot"></div>Cold Calls</div>
         <div class="mc-row"><input class="mc-inp" type="number" id="iiCalls" value="0" min="0" oninput="onChange()"><div class="steppers"><button class="sb2" onclick="step('iiCalls',1)">▲</button><button class="sb2" onclick="step('iiCalls',-1)">▼</button></div></div>
@@ -520,6 +520,11 @@ body{font-family:'DM Sans',sans-serif;background:var(--bk);color:var(--wh);displ
         <div class="mc-lbl"><div class="mc-dot"></div>Counselling Booked</div>
         <div class="mc-row"><input class="mc-inp" type="number" id="iiCBook" value="0" min="0" oninput="onChange()"><div class="steppers"><button class="sb2" onclick="step('iiCBook',1)">▲</button><button class="sb2" onclick="step('iiCBook',-1)">▼</button></div></div>
         <div class="mc-sub">Sessions scheduled</div>
+      </div>
+      <div class="mc close">
+        <div class="mc-lbl"><div class="mc-dot"></div>Closers Done</div>
+        <div class="mc-row"><input class="mc-inp" type="number" id="iiClose" value="0" min="0" oninput="onClosersChange()"><div class="steppers"><button class="sb2" onclick="step('iiClose',1);onClosersChange()">▲</button><button class="sb2" onclick="step('iiClose',-1);onClosersChange()">▼</button></div></div>
+        <div class="mc-sub">Admissions confirmed</div>
       </div>
     </div>
 
@@ -910,9 +915,9 @@ function saveCur(){
     m.calls = parseInt(document.getElementById('iiCalls').value)||0;
     m.leads = parseInt(document.getElementById('iiLeads').value)||0;
     m.cbook = parseInt(document.getElementById('iiCBook').value)||0;
-    m.close = 0; // ISE does not track Closers Done
+    m.close = parseInt(document.getElementById('iiClose').value)||0;
     m.coun  = 0;
-    m.closers = [];
+    m.closers = collectClosers();
   } else {
     m.calls = parseInt(document.getElementById('iCalls').value)||0;
     m.coun  = parseInt(document.getElementById('iCoun').value)||0;
@@ -946,14 +951,15 @@ function loadMember(i){
     document.getElementById('iiCalls').value = m.calls;
     document.getElementById('iiLeads').value = m.leads||0;
     document.getElementById('iiCBook').value = m.cbook||0;
+    document.getElementById('iiClose').value = m.close||0;
   } else {
     document.getElementById('iCalls').value = m.calls;
     document.getElementById('iCoun').value  = m.coun;
     document.getElementById('iClose').value = m.close;
   }
 
-  // ISE has no closer section
-  document.getElementById('closerSection').style.display = isISE ? 'none' : 'block';
+  // Both Sales/BDE and ISE track Closer Details
+  document.getElementById('closerSection').style.display = 'block';
   document.getElementById('indTitle').textContent = m.name;
   document.getElementById('indBadge').textContent = `MEMBER ${String(i+1).padStart(2,'0')}`;
   document.getElementById('indWeek').textContent  = document.getElementById('weekLabel').value;
@@ -1208,7 +1214,7 @@ function renderHistModal(){
   const data = w.data || [];
   const totalCalls = data.reduce((s,m)=>s+(m.calls||0),0);
   const totalCoun  = data.reduce((s,m)=>s+(m.role==='ISE'?(m.cbook||0):(m.coun||0)),0);
-  const totalClose = data.filter(m=>m.role!=='ISE').reduce((s,m)=>s+(m.close||0),0);
+  const totalClose = data.reduce((s,m)=>s+(m.close||0),0);
   const allClosers = [];
   data.forEach(m=>{
     (m.closers||[]).filter(c=>c.name).forEach(c=>allClosers.push({...c,by:m.name}));
@@ -1237,7 +1243,7 @@ function renderHistModal(){
           <td><span class="hist-tag ${isISE?'ise':'sales'}">${isISE?'ISE':'Sales'}</span></td>
           <td><input class="hist-edit-inp" type="number" min="0" value="${m.calls||0}" onchange="updateHistField(${mi},'calls',this.value)" style="border-color:var(--o)"></td>
           <td><input class="hist-edit-inp" type="number" min="0" value="${isISE?(m.cbook||0):(m.coun||0)}" onchange="updateHistField(${mi},${isISE?`'cbook'`:`'coun'`},this.value)"></td>
-          <td>${isISE?'<span style="color:var(--g1)">—</span>':`<input class="hist-edit-inp" type="number" min="0" value="${m.close||0}" onchange="updateHistField(${mi},'close',this.value)" style="border-color:var(--gr)">`}</td>
+          <td><input class="hist-edit-inp" type="number" min="0" value="${m.close||0}" onchange="updateHistField(${mi},'close',this.value)" style="border-color:var(--gr)"></td>
           <td>${isISE?`<input class="hist-edit-inp" type="number" min="0" value="${m.leads||0}" onchange="updateHistField(${mi},'leads',this.value)" style="border-color:#8B5CF6">`:'<span style="color:var(--g1)">—</span>'}</td>
         </tr>`;
       }).join('')
@@ -1249,7 +1255,7 @@ function renderHistModal(){
           <td><span class="hist-tag ${isISE?'ise':'sales'}">${isISE?'ISE':'Sales'}</span></td>
           <td style="color:var(--o);font-weight:700">${m.calls||0}</td>
           <td style="color:var(--bl);font-weight:700">${coun}</td>
-          <td style="color:var(--gr);font-weight:700">${isISE?'—':(m.close||0)}</td>
+          <td style="color:var(--gr);font-weight:700">${m.close||0}</td>
           <td style="color:#8B5CF6;font-weight:700">${isISE?(m.leads||0):'—'}</td>
         </tr>`;
       }).join('');
@@ -1354,8 +1360,14 @@ async function clearCurrentWeek(){
 /* ═══════════════════════════════════════════
    CLOSER MANAGEMENT
 ═══════════════════════════════════════════ */
+function getCloseInput(){
+  const m=members[cur];
+  return document.getElementById(m&&m.role==='ISE'?'iiClose':'iClose');
+}
+
 function onClosersChange(){
-  const cnt = parseInt(document.getElementById('iClose').value)||0;
+  const inp = getCloseInput();
+  const cnt = parseInt(inp?inp.value:0)||0;
   const list = collectClosers();
   while(list.length<cnt) list.push({name:'',course:'',fee:''});
   while(list.length>cnt) list.pop();
@@ -1365,10 +1377,9 @@ function onClosersChange(){
 }
 
 function addCloser(){
-  const m=members[cur];
-  if(m.role==='ISE'){ toast('ISE team does not track Closers'); return; }
-  const cnt=parseInt(document.getElementById('iClose').value)||0;
-  document.getElementById('iClose').value=cnt+1;
+  const inp = getCloseInput();
+  const cnt=parseInt(inp?inp.value:0)||0;
+  if(inp) inp.value=cnt+1;
   const list=collectClosers();
   list.push({name:'',course:'',fee:''});
   renderCloserList(list,cnt+1);
@@ -1406,7 +1417,8 @@ function renderCloserList(list,cnt){
 function removeCloser(idx){
   const list=collectClosers();
   list.splice(idx,1);
-  document.getElementById('iClose').value=list.length;
+  const inp=getCloseInput();
+  if(inp) inp.value=list.length;
   renderCloserList(list,list.length);
   onChange();
 }
@@ -1436,7 +1448,7 @@ function getV(){
       leads:parseInt(document.getElementById('iiLeads').value)||0,
       cbook:parseInt(document.getElementById('iiCBook').value)||0,
       coun:0,
-      close:0 // ISE does not track Closers Done
+      close:parseInt(document.getElementById('iiClose').value)||0
     };
   }
   return {
@@ -1450,9 +1462,9 @@ function getV(){
 function initBar(){
   const m=members[cur];
   const v=getV();
-  const labels = m.role==='ISE'?['Cold Calls','Positive Leads','Couns. Booked']:['Cold Calls','Counselling Done','Closers Done'];
-  const data   = m.role==='ISE'?[v.calls,v.leads,v.cbook]:[v.calls,v.coun,v.close];
-  const colors = m.role==='ISE'?['#F86F03','#8B5CF6','#F59E0B']:['#F86F03','#3B82F6','#16A34A'];
+  const labels = m.role==='ISE'?['Cold Calls','Positive Leads','Couns. Booked','Closers Done']:['Cold Calls','Counselling Done','Closers Done'];
+  const data   = m.role==='ISE'?[v.calls,v.leads,v.cbook,v.close]:[v.calls,v.coun,v.close];
+  const colors = m.role==='ISE'?['#F86F03','#8B5CF6','#F59E0B','#16A34A']:['#F86F03','#3B82F6','#16A34A'];
   barInst=new Chart(document.getElementById('barC').getContext('2d'),{
     type:'bar',
     data:{labels,datasets:[{data,backgroundColor:colors,borderRadius:7,borderSkipped:false,barPercentage:0.55}]},
@@ -1463,9 +1475,9 @@ function initBar(){
 function initDonut(){
   const m=members[cur];
   const v=getV();
-  const labels = m.role==='ISE'?['Cold Calls','Leads','Couns. Booked']:['Cold Calls','Counselling','Closers'];
-  const data   = m.role==='ISE'?[v.calls||1,v.leads||1,v.cbook||1]:[v.calls||1,v.coun||1,v.close||1];
-  const colors = m.role==='ISE'?['#F86F03','#8B5CF6','#F59E0B']:['#F86F03','#3B82F6','#16A34A'];
+  const labels = m.role==='ISE'?['Cold Calls','Leads','Couns. Booked','Closers']:['Cold Calls','Counselling','Closers'];
+  const data   = m.role==='ISE'?[v.calls||1,v.leads||1,v.cbook||1,v.close||1]:[v.calls||1,v.coun||1,v.close||1];
+  const colors = m.role==='ISE'?['#F86F03','#8B5CF6','#F59E0B','#16A34A']:['#F86F03','#3B82F6','#16A34A'];
   donutInst=new Chart(document.getElementById('donutC').getContext('2d'),{
     type:'doughnut',
     data:{labels,datasets:[{data,backgroundColor:colors,borderWidth:0,hoverOffset:5}]},
@@ -1505,15 +1517,16 @@ function updateCharts(){
   const v=getV();
   if(barInst){
     const isISE=m.role==='ISE';
-    barInst.data.labels = isISE?['Cold Calls','Positive Leads','Couns. Booked']:['Cold Calls','Counselling Done','Closers Done'];
-    barInst.data.datasets[0].data = isISE?[v.calls,v.leads,v.cbook]:[v.calls,v.coun,v.close];
-    barInst.data.datasets[0].backgroundColor = isISE?['#F86F03','#8B5CF6','#F59E0B']:['#F86F03','#3B82F6','#16A34A'];
+    barInst.data.labels = isISE?['Cold Calls','Positive Leads','Couns. Booked','Closers Done']:['Cold Calls','Counselling Done','Closers Done'];
+    barInst.data.datasets[0].data = isISE?[v.calls,v.leads,v.cbook,v.close]:[v.calls,v.coun,v.close];
+    barInst.data.datasets[0].backgroundColor = isISE?['#F86F03','#8B5CF6','#F59E0B','#16A34A']:['#F86F03','#3B82F6','#16A34A'];
     barInst.update();
   }
   if(donutInst){
     const isISE=m.role==='ISE';
-    donutInst.data.datasets[0].data = isISE?[v.calls||1,v.leads||1,v.cbook||1]:[v.calls||1,v.coun||1,v.close||1];
-    donutInst.data.datasets[0].backgroundColor = isISE?['#F86F03','#8B5CF6','#F59E0B']:['#F86F03','#3B82F6','#16A34A'];
+    donutInst.data.labels = isISE?['Cold Calls','Leads','Couns. Booked','Closers']:['Cold Calls','Counselling','Closers'];
+    donutInst.data.datasets[0].data = isISE?[v.calls||1,v.leads||1,v.cbook||1,v.close||1]:[v.calls||1,v.coun||1,v.close||1];
+    donutInst.data.datasets[0].backgroundColor = isISE?['#F86F03','#8B5CF6','#F59E0B','#16A34A']:['#F86F03','#3B82F6','#16A34A'];
     donutInst.update();
   }
   // conv rates
@@ -1883,7 +1896,7 @@ async function buildPPT(week, membersList, historyEntries){
     // Compute total sums instead of counts of persons
     const totalColdCalls = membersList.reduce((s, m) => s + (m.calls || 0), 0);
     const totalCounSales = membersList.filter(m => m.role !== 'ISE').reduce((s, m) => s + (m.coun || 0), 0);
-    const totalCloseSales = membersList.filter(m => m.role !== 'ISE').reduce((s, m) => s + (m.close || 0), 0);
+    const totalCloseAll = membersList.reduce((s, m) => s + (m.close || 0), 0);
 
     /* ── SLIDE 1: COVER ── */
     {
@@ -1910,7 +1923,7 @@ async function buildPPT(week, membersList, historyEntries){
       const boxes=[
         {lbl:'TOTAL COLD CALLS',sub:'ALL PERSONS',     val:totalColdCalls, x:1.1, col:OR},
         {lbl:'TOTAL COUNSELLING',sub:'SALES TEAM',      val:totalCounSales, x:4.05,col:BL},
-        {lbl:'TOTAL CLOSERS DONE',sub:'SALES TEAM',      val:totalCloseSales,x:7.0, col:GR},
+        {lbl:'TOTAL CLOSERS DONE',sub:'ALL PERSONS',    val:totalCloseAll,  x:7.0, col:GR},
       ];
       boxes.forEach(b=>{
         s.addShape(pres.shapes.RECTANGLE,{x:b.x,y:3.38,w:1.85,h:1.7,fill:{color:'141414'},line:{color:DG},shadow:mkS()});
@@ -1958,26 +1971,29 @@ async function buildPPT(week, membersList, historyEntries){
         {lbl:'COLD CALLS',val:m.calls,col:OR},
         {lbl:'POSITIVE LEADS',val:m.leads||0,col:PU},
         {lbl:'COUNS. BOOKED',val:m.cbook||0,col:AM},
+        {lbl:'CLOSERS DONE',val:m.close||0,col:GR},
       ]:[
         {lbl:'COLD CALLS',val:m.calls,col:OR},
         {lbl:'COUNSELLING',val:m.coun,col:BL},
         {lbl:'CLOSERS DONE',val:m.close,col:GR},
       ];
-      const mBoxW=3.0, mBoxGap=0.1, mBoxStartX=0.38, mBoxY=1.44;
+      const mBoxGap = isISE ? 0.14 : 0.1;
+      const mBoxW = isISE ? (9.22 - 3 * mBoxGap) / 4 : 3.0;
+      const mBoxStartX=0.38, mBoxY=1.44;
       metrics.forEach((mt,mi)=>{
         const mx=mBoxStartX+mi*(mBoxW+mBoxGap);
         s.addShape(pres.shapes.RECTANGLE,{x:mx,y:mBoxY,w:mBoxW,h:1.08,fill:{color:'141414'},line:{color:'1E1E1E'}});
         s.addShape(pres.shapes.RECTANGLE,{x:mx,y:mBoxY,w:mBoxW,h:0.06,fill:{color:mt.col},line:{color:mt.col}});
-        s.addText(String(mt.val),{x:mx,y:mBoxY+0.06,w:mBoxW,h:0.72,fontSize:40,fontFace:'Arial Black',bold:true,color:mt.col,align:'center',valign:'middle'});
-        s.addText(mt.lbl,{x:mx,y:mBoxY+0.8,w:mBoxW,h:0.26,fontSize:8,fontFace:'Calibri',bold:true,color:MG,align:'center',charSpacing:2});
+        s.addText(String(mt.val),{x:mx,y:mBoxY+0.06,w:mBoxW,h:0.72,fontSize:isISE?36:40,fontFace:'Arial Black',bold:true,color:mt.col,align:'center',valign:'middle'});
+        s.addText(mt.lbl,{x:mx,y:mBoxY+0.8,w:mBoxW,h:0.26,fontSize:isISE?7.5:8,fontFace:'Calibri',bold:true,color:MG,align:'center',charSpacing:isISE?1.5:2});
       });
 
       // ── BAR CHART ──
-      const barLabels=isISE?['Cold Calls','Positive Leads','Couns. Booked']:['Cold Calls','Counselling','Closers Done'];
-      const barVals=isISE?[m.calls,m.leads||0,m.cbook||0]:[m.calls,m.coun,m.close];
-      const barColors=isISE?[OR,PU,AM]:[OR,BL,GR];
+      const barLabels=isISE?['Cold Calls','Pos. Leads','Couns. Booked','Closers Done']:['Cold Calls','Counselling','Closers Done'];
+      const barVals=isISE?[m.calls,m.leads||0,m.cbook||0,m.close||0]:[m.calls,m.coun,m.close];
+      const barColors=isISE?[OR,PU,AM,GR]:[OR,BL,GR];
       s.addChart(pres.charts.BAR,[{name:'This Week',labels:barLabels,values:barVals}],{
-        x:0.38,y:2.62,w:isISE?9.22:5.4,h:2.75,barDir:'col',
+        x:0.38,y:2.62,w:5.4,h:2.75,barDir:'col',
         chartColors:barColors,
         chartArea:{fill:{color:'141414'},roundedCorners:false},
         plotArea:{fill:{color:'141414'}},
@@ -1987,8 +2003,8 @@ async function buildPPT(week, membersList, historyEntries){
         showLegend:false,valAxisMinVal:0,
       });
 
-      // ── CLOSER DETAILS (Sales only, right side) ──
-      if(!isISE){
+      // ── CLOSER DETAILS (Sales & ISE, right side) ──
+      {
         const cls=(m.closers||[]).filter(c=>c.name);
         s.addText('● CLOSER DETAILS',{x:6.0,y:2.62,w:3.6,h:0.3,fontSize:9,fontFace:'Calibri',bold:true,color:GR,align:'left',charSpacing:2});
         if(cls.length>0){
@@ -2073,23 +2089,25 @@ async function buildPPT(week, membersList, historyEntries){
           const roleTag = p.role === 'ISE' ? 'ISE' : 'SALES';
           s.addText(p.name,{x:cx+0.09,y:cy+0.06,w:cardW-0.66,h:hdrH,fontSize:nameFs,fontFace:'Calibri',bold:true,color:TXT_MAIN,align:'left',valign:'middle'});
           s.addText(roleTag,{x:cx+cardW-0.60,y:cy+0.06,w:0.51,h:hdrH,fontSize:roleFs,fontFace:'Calibri',bold:true,color:TXT_MUTED,align:'right',valign:'middle',charSpacing:1});
-          const sepY = cy + (compact ? 0.33 : 0.41);
+          const sepY = cy + (compact ? 0.31 : 0.39);
           s.addShape(pres.shapes.RECTANGLE,{x:cx+0.09,y:sepY,w:cardW-0.18,h:0.01,fill:{color:'242428'},line:{color:'242428'}});
 
           // Metrics table inside box (uniform professional colors)
           const isISE = p.role === 'ISE';
           const metricDefs = isISE
-            ? [{lbl:'Calls',key:'calls'},{lbl:'Leads',key:'leads'},{lbl:'Booked',key:'cbook'}]
+            ? [{lbl:'Calls',key:'calls'},{lbl:'Leads',key:'leads'},{lbl:'Booked',key:'cbook'},{lbl:'Closers',key:'close'}]
             : [{lbl:'Calls',key:'calls'},{lbl:'Couns.',key:'coun'},{lbl:'Closers',key:'close'}];
 
           const tblX = cx + 0.08;
-          const tblY = sepY + (compact ? 0.04 : 0.07);
+          const tblY = sepY + (compact ? 0.03 : 0.05);
           const tblW = cardW - 0.16;
           const colW = [tblW * 0.30, tblW * 0.17, tblW * 0.17, tblW * 0.17, tblW * 0.19];
-          const rowH = compact ? [0.21, 0.23, 0.23, 0.23] : [0.28, 0.37, 0.37, 0.37];
-          const hdFs = compact ? 7 : 7.5;
-          const valFs = compact ? 7.5 : (cols <= 3 ? 9 : 8.5);
-          const pad = [2, 2, 2, 2];
+          const rowH = compact
+            ? (isISE ? [0.18, 0.185, 0.185, 0.185, 0.185] : [0.21, 0.23, 0.23, 0.23])
+            : (isISE ? [0.24, 0.30, 0.30, 0.30, 0.30] : [0.28, 0.37, 0.37, 0.37]);
+          const hdFs = compact ? 6.5 : (isISE ? 7 : 7.5);
+          const valFs = compact ? 7 : (isISE ? (cols <= 3 ? 8.5 : 8) : (cols <= 3 ? 9 : 8.5));
+          const pad = [1, 2, 1, 2];
 
           const tRows = [[
             {text:'Metric',options:{bold:true,color:TXT_MUTED,fill:{color:HDR_BG},fontSize:hdFs,align:'left',valign:'middle',margin:pad}},
